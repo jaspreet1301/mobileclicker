@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>SlideClicker — Wireless Presentation Remote</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --ink:     #0f172a;
+      --muted:   #94a3b8;
+      --faint:   #cbd5e1;
+      --surface: #ffffff;
+      --bg:      #f1f5f9;
+      --indigo:  #6366f1;
+      --purple:  #a855f7;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    [hidden] { display: none !important; }
+
+    /* ════════════════════════════════
+       HOST VIEW  (laptop)
+    ════════════════════════════════ */
+    #v-host {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100dvh;
+      gap: 28px;
+      padding: 32px 24px;
+      background: linear-gradient(145deg, #eef2ff 0%, #f8faff 55%, #f0fdf4 100%);
+    }
+
+    .wordmark {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      color: var(--ink);
+    }
+    .wordmark .accent {
+      background: linear-gradient(135deg, var(--indigo) 0%, var(--purple) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .wordmark-dark { color: #f4f4f5; }
+
+    /* Card */
+    .card {
+      background: var(--surface);
+      border-radius: 28px;
+      padding: 36px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+      width: min(360px, 100%);
+      box-shadow:
+        0 0 0 1px rgba(99,102,241,.09),
+        0 8px 40px rgba(0,0,0,.08),
+        0 2px 8px rgba(0,0,0,.04);
+      transition: box-shadow .4s;
+    }
+    .card.live {
+      box-shadow:
+        0 0 0 2px rgba(99,102,241,.3),
+        0 8px 40px rgba(99,102,241,.12),
+        0 2px 8px rgba(0,0,0,.04);
+    }
+
+    /* Status pill */
+    #host-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 18px;
+      border-radius: 100px;
+      font-size: 13px;
+      font-weight: 600;
+      transition: background .35s, color .35s;
+      background: #fef9c3;
+      color: #92400e;
+    }
+    #host-status.live { background: #dcfce7; color: #15803d; }
+
+    .status-dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+    #host-status:not(.live) .status-dot { animation: blink 1.4s ease-in-out infinite; }
+
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.18} }
+
+    /* QR frame */
+    #qr-frame {
+      padding: 12px;
+      background: white;
+      border: 1.5px solid #f1f5f9;
+      border-radius: 16px;
+      line-height: 0;
+      transition: opacity .3s;
+    }
+    #qr-frame.loading { opacity: .3; }
+
+    /* Code copy button */
+    #host-code-btn {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 16px;
+      background: #eef2ff;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background .2s;
+    }
+    #host-code-btn:hover { background: #e0e7ff; }
+    #host-code-btn span {
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: .09em;
+      color: var(--indigo);
+    }
+    .copy-svg { opacity: .55; flex-shrink: 0; }
+
+    .card-sub {
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.65;
+    }
+
+    /* Presentation timer */
+    .timer-wrap {
+      text-align: center;
+      cursor: pointer;
+      user-select: none;
+    }
+    #timer {
+      font-size: 58px;
+      font-weight: 100;
+      letter-spacing: 7px;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+      transition: color .2s;
+    }
+    .timer-wrap:hover #timer { color: var(--indigo); }
+    .timer-sub {
+      margin-top: 6px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--faint);
+    }
+
+    .host-note {
+      font-size: 11.5px;
+      color: var(--faint);
+      text-align: center;
+      max-width: 310px;
+      line-height: 1.75;
+    }
+
+    /* Flash overlay */
+    #flash {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 999;
+      opacity: 0;
+    }
+    #flash.go { animation: flash-anim .7s ease-out forwards; }
+    @keyframes flash-anim {
+      0%  { opacity:0; transform: scale(.65); }
+      18% { opacity:1; transform: scale(1); }
+      70% { opacity:.95; }
+      100%{ opacity:0; transform: scale(1.06); }
+    }
+    #flash-glyph {
+      font-size: 130px;
+      line-height: 1;
+      background: linear-gradient(135deg, var(--indigo) 0%, var(--purple) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      filter: drop-shadow(0 0 48px rgba(99,102,241,.45));
+    }
+
+    /* ════════════════════════════════
+       JOIN VIEW  (mobile landing)
+    ════════════════════════════════ */
+    #v-join {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100dvh;
+      gap: 28px;
+      padding: 32px 24px;
+      background: #09090b;
+    }
+
+    .join-card {
+      width: min(340px, 100%);
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 24px;
+      padding: 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .join-card h2 {
+      font-size: 17px;
+      font-weight: 700;
+      color: #f4f4f5;
+      text-align: center;
+    }
+    .join-card p {
+      font-size: 13px;
+      color: #71717a;
+      text-align: center;
+      line-height: 1.65;
+    }
+
+    #code-input {
+      width: 100%;
+      padding: 16px;
+      background: #09090b;
+      border: 1.5px solid #3f3f46;
+      border-radius: 14px;
+      font-size: 22px;
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+      color: #f4f4f5;
+      text-align: center;
+      letter-spacing: .1em;
+      outline: none;
+      transition: border-color .2s;
+      text-transform: lowercase;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #code-input::placeholder { color: #3f3f46; letter-spacing: 0; font-size: 16px; }
+    #code-input:focus { border-color: var(--indigo); }
+
+    #join-btn {
+      width: 100%;
+      padding: 16px;
+      background: linear-gradient(135deg, var(--indigo) 0%, var(--purple) 100%);
+      color: white;
+      border: none;
+      border-radius: 14px;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: .02em;
+      cursor: pointer;
+      transition: opacity .2s, transform .12s;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+    #join-btn:active { opacity: .82; transform: scale(.97); }
+
+    .join-alt {
+      font-size: 12px;
+      color: #52525b;
+      text-align: center;
+    }
+
+    /* ════════════════════════════════
+       REMOTE VIEW  (phone clicker)
+    ════════════════════════════════ */
+    #v-remote {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      background: #09090b;
+    }
+
+    /* Status bar */
+    .remote-bar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 15px 0 11px;
+      flex-shrink: 0;
+    }
+    .remote-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: #3f3f46;
+      transition: background .4s, box-shadow .4s;
+    }
+    .remote-dot.live {
+      background: #4ade80;
+      box-shadow: 0 0 10px rgba(74,222,128,.65);
+    }
+    #remote-status-text {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+      color: #52525b;
+      transition: color .4s;
+    }
+    #remote-status-text.live { color: #4ade80; }
+
+    /* Button area */
+    .remote-btns {
+      flex: 1;
+      display: flex;
+      gap: 2px;
+      background: #1c1c1f;
+    }
+
+    .r-btn {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: #09090b;
+      border: none;
+      cursor: pointer;
+      position: relative;
+      overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      touch-action: manipulation;
+      outline: none;
+    }
+
+    /* Subtle active tint */
+    #r-prev:active { background: #0c0c10; }
+    #r-next:active { background: #0a0a10; }
+
+    .btn-circle {
+      width: 76px; height: 76px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255,255,255,.03);
+      transition: transform .13s cubic-bezier(.2,.8,.4,1), background .13s;
+    }
+    .r-btn:active .btn-circle {
+      transform: scale(.84);
+      background: rgba(255,255,255,.07);
+    }
+
+    #r-prev svg { color: #52525b; }
+    #r-next svg { color: #e4e4e7; }
+
+    .r-btn-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .22em;
+      text-transform: uppercase;
+    }
+    #r-prev .r-btn-label { color: #3f3f46; }
+    #r-next .r-btn-label { color: #71717a; }
+
+    /* Ripple */
+    .ripple {
+      position: absolute;
+      border-radius: 50%;
+      transform: scale(0);
+      animation: ripple-go .6s cubic-bezier(.4,0,.2,1) forwards;
+      pointer-events: none;
+    }
+    #r-prev .ripple { background: radial-gradient(circle, rgba(255,255,255,.08) 0%, transparent 70%); }
+    #r-next .ripple { background: radial-gradient(circle, rgba(99,102,241,.22) 0%, transparent 70%); }
+
+    @keyframes ripple-go {
+      from { transform: scale(0); opacity:1; }
+      to   { transform: scale(4); opacity:0; }
+    }
+
+    /* ════════════════════════════════
+       ERROR / NOTICE VIEW
+    ════════════════════════════════ */
+    #v-error {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100dvh;
+      gap: 20px;
+      padding: 40px 32px;
+      text-align: center;
+      background: #09090b;
+      color: #f4f4f5;
+    }
+    #v-error .err-icon { font-size: 48px; }
+    #v-error h2 { font-size: 20px; font-weight: 700; }
+    #v-error p { font-size: 14px; color: #71717a; line-height: 1.75; max-width: 320px; }
+    #v-error a { color: #818cf8; }
+    #v-error code {
+      font-family: monospace;
+      background: #18181b;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 13px;
+      color: #a5b4fc;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ── HOST (laptop) ── -->
+  <div id="v-host">
+    <div class="wordmark">Slide<span class="accent">Clicker</span></div>
+
+    <div class="card" id="host-card">
+      <div id="host-status">
+        <span class="status-dot"></span>
+        <span id="host-status-text">Waiting for phone…</span>
+      </div>
+
+      <div id="qr-frame" class="loading">
+        <div id="qrcode"></div>
+      </div>
+
+      <button id="host-code-btn" title="Click to copy link">
+        <span id="host-code-label">Generating…</span>
+        <svg class="copy-svg" width="13" height="13" viewBox="0 0 13 13" fill="none">
+          <rect x="4.5" y=".5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
+          <rect x=".5" y="4.5" width="8" height="8" rx="1.5" fill="white" stroke="currentColor" stroke-width="1.2"/>
+        </svg>
+      </button>
+
+      <p class="card-sub">Scan the QR code with your phone — or visit<br>this URL and enter the code manually.</p>
+    </div>
+
+    <div class="timer-wrap" id="timer-wrap" title="Click to reset timer">
+      <div id="timer">00:00</div>
+      <div class="timer-sub">Presentation timer · click to reset</div>
+    </div>
+
+    <p class="host-note">
+      Keep this window focused so keyboard events<br>
+      reach your browser‑based presentation (Google Slides, etc.)
+    </p>
+  </div>
+
+  <!-- ── JOIN (mobile landing) ── -->
+  <div id="v-join" hidden>
+    <div class="wordmark wordmark-dark">Slide<span class="accent">Clicker</span></div>
+
+    <div class="join-card">
+      <h2>Join a session</h2>
+      <p>Enter the code shown on the presenter's laptop</p>
+
+      <input
+        id="code-input"
+        type="text"
+        inputmode="text"
+        maxlength="24"
+        placeholder="e.g. sc3f2a9b"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="none"
+        spellcheck="false"
+      >
+
+      <button id="join-btn">Connect →</button>
+      <p class="join-alt">Or scan the QR code on the laptop screen</p>
+    </div>
+  </div>
+
+  <!-- ── REMOTE (phone clicker) ── -->
+  <div id="v-remote" hidden>
+    <div class="remote-bar">
+      <div class="remote-dot" id="remote-dot"></div>
+      <span id="remote-status-text">Connecting…</span>
+    </div>
+
+    <div class="remote-btns">
+      <button class="r-btn" id="r-prev" aria-label="Previous slide">
+        <div class="btn-circle">
+          <svg width="38" height="38" viewBox="0 0 38 38" fill="none">
+            <path d="M24 9L14 19L24 29" stroke="currentColor" stroke-width="2.8"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <span class="r-btn-label">Back</span>
+      </button>
+
+      <button class="r-btn" id="r-next" aria-label="Next slide">
+        <div class="btn-circle">
+          <svg width="38" height="38" viewBox="0 0 38 38" fill="none">
+            <path d="M14 9L24 19L14 29" stroke="currentColor" stroke-width="2.8"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <span class="r-btn-label">Next</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ── ERROR ── -->
+  <div id="v-error" hidden>
+    <div class="err-icon">⚠️</div>
+    <h2>Hosting required</h2>
+    <p id="v-error-msg">
+      This file is open locally. Your phone can't reach a
+      <code>file://</code> URL.<br><br>
+      Deploy this single HTML file once to
+      <a href="https://pages.github.com" target="_blank">GitHub Pages</a> or
+      <a href="https://app.netlify.com/drop" target="_blank">Netlify Drop</a>
+      (both free) — then use that URL from any laptop, forever.
+    </p>
+  </div>
+
+  <!-- Flash overlay (laptop only) -->
+  <div id="flash"><span id="flash-glyph"></span></div>
+
+<script>
+/* ══════════════════════════════════════════════════════
+   MODE DETECTION
+══════════════════════════════════════════════════════ */
+const params   = new URLSearchParams(location.search);
+const joinCode = params.get('join');
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+              || ('ontouchstart' in window && window.innerWidth < 900);
+
+function showOnly(id) {
+  ['v-host','v-join','v-remote','v-error'].forEach(v => {
+    document.getElementById(v).hidden = (v !== id);
+  });
+}
+
+if (joinCode) {
+  showOnly('v-remote');
+  startRemote(joinCode.trim().toLowerCase());
+} else if (isMobile) {
+  showOnly('v-join');
+  setupJoin();
+} else if (location.protocol === 'file:') {
+  showOnly('v-error');
+} else {
+  showOnly('v-host');
+  startHost();
+}
+
+/* ══════════════════════════════════════════════════════
+   HOST — laptop presenter
+══════════════════════════════════════════════════════ */
+function startHost() {
+  /* — Timer — */
+  let elapsed = 0, ticking = false;
+  const timerEl = document.getElementById('timer');
+
+  document.getElementById('timer-wrap').addEventListener('click', () => {
+    elapsed = 0;
+    render();
+  });
+
+  function render() {
+    const m = String(Math.floor(elapsed / 60)).padStart(2,'0');
+    const s = String(elapsed % 60).padStart(2,'0');
+    timerEl.textContent = `${m}:${s}`;
+  }
+
+  function startTicking() {
+    if (ticking) return;
+    ticking = true;
+    setInterval(() => { elapsed++; render(); }, 1000);
+  }
+
+  /* — PeerJS — */
+  const roomId = 'sc' + Math.random().toString(36).slice(2, 10);
+  let peer;
+  try { peer = new Peer(roomId); }
+  catch(e) { console.error('PeerJS init failed', e); return; }
+
+  let connCount = 0;
+
+  peer.on('open', id => {
+    const joinUrl = location.origin + location.pathname + '?join=' + id;
+    const label   = document.getElementById('host-code-label');
+    label.textContent = id;
+
+    /* QR code */
+    const qrFrame = document.getElementById('qr-frame');
+    qrFrame.classList.remove('loading');
+    try {
+      new QRCode(document.getElementById('qrcode'), {
+        text: joinUrl,
+        width: 216, height: 216,
+        colorDark: '#0f172a', colorLight: '#ffffff',
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    } catch(e) {
+      qrFrame.innerHTML = '<p style="color:#94a3b8;font-size:13px;padding:12px">QR unavailable</p>';
+    }
+
+    /* Copy button */
+    document.getElementById('host-code-btn').addEventListener('click', () => {
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(joinUrl).then(() => {
+        label.textContent = 'Copied!';
+        setTimeout(() => label.textContent = id, 1600);
+      });
+    });
+  });
+
+  peer.on('error', err => console.warn('PeerJS host error:', err.type, err));
+
+  peer.on('connection', conn => {
+    conn.on('open', () => {
+      connCount++;
+      updateStatus();
+      startTicking();
+      conn.on('data', cmd => onCmd(cmd));
+      conn.on('close', () => { connCount = Math.max(0, connCount - 1); updateStatus(); });
+      conn.on('error', () => { connCount = Math.max(0, connCount - 1); updateStatus(); });
+    });
+  });
+
+  function updateStatus() {
+    const pill = document.getElementById('host-status');
+    const txt  = document.getElementById('host-status-text');
+    const card = document.getElementById('host-card');
+    const live = connCount > 0;
+    pill.classList.toggle('live', live);
+    card.classList.toggle('live', live);
+    txt.textContent = live
+      ? (connCount === 1 ? 'Phone connected ✓' : `${connCount} phones connected ✓`)
+      : 'Waiting for phone…';
+  }
+
+  function onCmd(cmd) {
+    if (cmd === 'next') { pressKey('ArrowRight', 39); triggerFlash('→'); }
+    if (cmd === 'prev') { pressKey('ArrowLeft',  37); triggerFlash('←'); }
+  }
+
+  function pressKey(key, code) {
+    const opts = { key, keyCode: code, which: code, bubbles: true, cancelable: true };
+    document.dispatchEvent(new KeyboardEvent('keydown', opts));
+    document.dispatchEvent(new KeyboardEvent('keyup',   opts));
+  }
+
+  function triggerFlash(ch) {
+    const el = document.getElementById('flash');
+    document.getElementById('flash-glyph').textContent = ch;
+    el.className = '';
+    void el.offsetWidth; /* force reflow to restart animation */
+    el.className = 'go';
+  }
+}
+
+/* ══════════════════════════════════════════════════════
+   JOIN — mobile landing page
+══════════════════════════════════════════════════════ */
+function setupJoin() {
+  const input = document.getElementById('code-input');
+  const btn   = document.getElementById('join-btn');
+
+  function go() {
+    const code = input.value.trim().toLowerCase();
+    if (!code) { input.focus(); return; }
+    location.href = location.origin + location.pathname + '?join=' + encodeURIComponent(code);
+  }
+
+  btn.addEventListener('click', go);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  input.focus();
+}
+
+/* ══════════════════════════════════════════════════════
+   REMOTE — phone clicker
+══════════════════════════════════════════════════════ */
+function startRemote(code) {
+  /* Keep screen awake while presenting */
+  if ('wakeLock' in navigator) {
+    navigator.wakeLock.request('screen').catch(() => {});
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        navigator.wakeLock.request('screen').catch(() => {});
+      }
+    });
+  }
+
+  let peer, conn, reconnTimer;
+
+  function initPeer() {
+    try { peer = new Peer(); }
+    catch(e) { setStatus(false, 'Error — retry'); return; }
+
+    peer.on('open', () => connect());
+    peer.on('error', err => {
+      console.warn('PeerJS remote error:', err.type);
+      setStatus(false, 'Error…');
+      scheduleReconnect();
+    });
+  }
+
+  function connect() {
+    if (conn) { try { conn.close(); } catch(_) {} conn = null; }
+    conn = peer.connect(code, { reliable: true, serialization: 'json' });
+    conn.on('open',  ()  => setStatus(true,  'Connected'));
+    conn.on('close', ()  => { setStatus(false, 'Reconnecting…'); scheduleReconnect(); });
+    conn.on('error', ()  => { setStatus(false, 'Reconnecting…'); scheduleReconnect(); });
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(reconnTimer);
+    reconnTimer = setTimeout(() => {
+      if (peer && !peer.destroyed) connect();
+    }, 2500);
+  }
+
+  function setStatus(live, msg) {
+    document.getElementById('remote-dot').classList.toggle('live', live);
+    const txt = document.getElementById('remote-status-text');
+    txt.textContent = msg;
+    txt.classList.toggle('live', live);
+  }
+
+  function send(cmd) {
+    if (conn?.open) {
+      conn.send(cmd);
+      if (navigator.vibrate) navigator.vibrate(28);
+    }
+  }
+
+  function addRipple(e, btn) {
+    const rect  = btn.getBoundingClientRect();
+    const src   = e.touches?.[0] ?? e.changedTouches?.[0] ?? e;
+    const x     = src.clientX - rect.left;
+    const y     = src.clientY - rect.top;
+    const size  = Math.max(rect.width, rect.height) * 2.4;
+    const el    = document.createElement('div');
+    el.className = 'ripple';
+    el.style.cssText = `width:${size}px;height:${size}px;left:${x - size/2}px;top:${y - size/2}px`;
+    btn.appendChild(el);
+    el.addEventListener('animationend', () => el.remove());
+  }
+
+  const bPrev = document.getElementById('r-prev');
+  const bNext = document.getElementById('r-next');
+
+  /* pointerdown = instant, no 300ms tap delay */
+  bPrev.addEventListener('pointerdown', e => { send('prev'); addRipple(e, bPrev); });
+  bNext.addEventListener('pointerdown', e => { send('next'); addRipple(e, bNext); });
+
+  /* Swipe left → next, swipe right → back */
+  let swipeX = 0;
+  document.addEventListener('touchstart', e => {
+    swipeX = e.touches[0].clientX;
+  }, { passive: true });
+  document.addEventListener('touchend', e => {
+    const dx = e.changedTouches[0].clientX - swipeX;
+    if (Math.abs(dx) > 90) send(dx < 0 ? 'next' : 'prev');
+  }, { passive: true });
+
+  initPeer();
+}
+</script>
+</body>
+</html>
